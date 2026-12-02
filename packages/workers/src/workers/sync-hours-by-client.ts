@@ -123,6 +123,7 @@ async function queryTimeLog(notion: Client, lookbackDays: number): Promise<TimeL
   do {
     const resp = await queryDatabase(notion, dbId, {
       filter: filter,
+      filter_properties: ["Hours", "Billable", "Client", "Project"],
       start_cursor: cursor,
       page_size: 100,
     });

@@ -233,6 +233,17 @@ export async function executeSyncZohoProjects(
           select: { equals: s },
         })),
       },
+      filter_properties: [
+        "Project Name",
+        "Status",
+        "Project Type",
+        "Description",
+        "Start Date",
+        "Target Completion",
+        "Budget ($)",
+        "Hourly Rate Override",
+        "External Project Name",
+      ],
       sorts: [{ property: "Project Name", direction: "ascending" }],
     });
     const notionPages = allNotionPages.slice(
