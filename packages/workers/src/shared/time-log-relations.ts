@@ -118,11 +118,13 @@ export async function loadUniqueIdMaps(notion: Client): Promise<UniqueIdMaps> {
 
   async function paginate(
     dbId: string,
+    filterProperties: string[],
     onPage: (id: string, props: NotionPropertyBag) => void
   ): Promise<void> {
     let cursor: string | undefined;
     do {
       const resp = await queryDatabase(notion, dbId, {
+        filter_properties: filterProperties,
         start_cursor: cursor,
         page_size: 100,
       });
@@ -135,11 +137,11 @@ export async function loadUniqueIdMaps(notion: Client): Promise<UniqueIdMaps> {
   }
 
   await Promise.all([
-    paginate(getClientsDatabaseId(), (id, props) => {
+    paginate(getClientsDatabaseId(), ["ID"], (id, props) => {
       const uid = readUniqueId(props, "ID");
       if (uid) clientByUid.set(uid, id);
     }),
-    paginate(getProjectsDatabaseId(), (id, props) => {
+    paginate(getProjectsDatabaseId(), ["Project ID", "Client"], (id, props) => {
       const uid = readUniqueId(props, "Project ID");
       if (uid) projectByUid.set(uid, id);
       const clientIds = readRelationIds(props, "Client");
@@ -198,6 +200,7 @@ export async function loadTimeLogEntriesNeedingRelations(
   do {
     const resp = await queryDatabase(notion, dbId, {
       filter: filter,
+      filter_properties: [TL.client, TL.project, TL.task, TL.githubItem],
       start_cursor: cursor,
       page_size: 100,
     });

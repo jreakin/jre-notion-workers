@@ -24,6 +24,14 @@ import type { TargetDatabase } from "./types.js";
  *   - `archived` → `in_trash` (we never wrote `archived` to the API)
  *   - `after` → `position` in block append (we write pages via markdown API now)
  *   - `transcription` → `meeting_notes` block type (not used)
+ *
+ * 2026-12-01 preparation (the pin stays 2026-03-11 — do not bump it here):
+ *   - Query call sites pass `filter_properties` for every property they read
+ *     from results. On the pinned version, properties not listed are omitted
+ *     from responses as well. On 2026-12-01, a query without
+ *     `filter_properties` returns only each page's title property; the
+ *     parameter exists since 2025-09-03. Call sites were audited so every
+ *     consumed field is requested and nothing required is dropped.
  */
 const NOTION_API_VERSION = "2026-03-11";
 
