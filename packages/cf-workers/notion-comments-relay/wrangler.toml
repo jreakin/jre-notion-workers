@@ -31,7 +31,8 @@ TRACKED_DATA_SOURCE_IDS = "6e0a45b3-eb3f-448f-b215-49e002bfeff3,2e97d7f5-6298-80
 NEEDS_JOHN_PROPERTY_IDS = "V_Fo"
 CLEF_SKIP_COMMENTS_LIVE = "1"
 CLEF_SKIP_PROPERTIES_UPDATED_LIVE = "1"
-# CLEF_SKIP_PAGE_CREATED_LIVE unset — page.created stays shadow-only (Option 1 not approved live).
+# page.created live skip on (John approved 2026-12-14; deployed version 341b66e5).
+CLEF_SKIP_PAGE_CREATED_LIVE = "1"
 
 # Durable gate_log buffer (SQLite-backed DO, Workers Free compatible). See README "Gate log KV ring".
 [[durable_objects.bindings]]
