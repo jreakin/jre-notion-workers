@@ -23,6 +23,8 @@ import { echoFilterConfigFromEnv } from "./wake-gate/echo-filter-config.js";
 import { kvTtl } from "./kv-ttl.js";
 import { COALESCE_MAX_ATTEMPTS, coalesceBackingOff, coalesceRetryDelayMs } from "./coalesce-backoff.js";
 import { flushGateLogRing } from "./gate-log-ring.js";
+import { DROPPED_EVENTS_LIST_MAX_LIMIT } from "./dropped-events-store.js";
+import { listDroppedEvents } from "./list-dropped-events.js";
 import { withMeteredKv } from "./kv-write-meter.js";
 import { claimDebugCaptureSlot } from "./debug-capture-throttle.js";
 
@@ -69,6 +71,33 @@ function timingSafeEqual(a: string, b: string): boolean {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
   return diff === 0;
+}
+
+function parseDroppedEventsListQuery(url: URL): {
+  limit?: number;
+  gate?: string;
+  since?: number;
+} {
+  const out: { limit?: number; gate?: string; since?: number } = {};
+  const limitRaw = url.searchParams.get("limit");
+  if (limitRaw != null && limitRaw !== "") {
+    const n = Number.parseInt(limitRaw, 10);
+    if (Number.isFinite(n)) {
+      out.limit = Math.min(DROPPED_EVENTS_LIST_MAX_LIMIT, Math.max(1, n));
+    }
+  }
+  const gate = url.searchParams.get("gate");
+  if (gate && gate.length > 0) {
+    out.gate = gate;
+  }
+  const since = url.searchParams.get("since");
+  if (since && since.length > 0) {
+    const ms = Date.parse(since);
+    if (Number.isFinite(ms)) {
+      out.since = ms;
+    }
+  }
+  return out;
 }
 
 function authorizeSetup(request: Request, env: Env): boolean {
@@ -496,6 +525,21 @@ export default {
         }
         const raw = await env.RELAY_KV.get(FORWARD_HISTORY_KEY);
         return json({ ok: true, history: raw ? JSON.parse(raw) : [] });
+      }
+
+      if (request.method === "GET" && url.pathname === "/setup/dropped-events") {
+        if (!authorizeSetup(request, env)) {
+          return json({ error: "unauthorized" }, 401);
+        }
+        const listed = await listDroppedEvents(env, parseDroppedEventsListQuery(url));
+        if (!listed.ok) {
+          const status =
+            listed.error === "gate_log_do_unavailable" || listed.error === "gate_log_do_timeout"
+              ? 503
+              : 500;
+          return json({ ok: false, error: listed.error }, status);
+        }
+        return json({ ok: true, dropped: listed.dropped });
       }
 
       if (request.method === "GET" && url.pathname === "/setup/last-unsigned") {

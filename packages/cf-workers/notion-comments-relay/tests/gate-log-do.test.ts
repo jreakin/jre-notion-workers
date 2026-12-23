@@ -207,6 +207,36 @@ describe("GateLogBuffer Durable Object class", () => {
     expect(alarmAt).not.toBeNull();
     expect(keys()).toHaveLength(0);
   });
+
+  test("listDropped returns stored replay fields (read-only)", async () => {
+    const env = { RELAY_KV: kv() as unknown as KVNamespace, GATE_LOG_DAILY_WRITE_CAP: "60" } as Env;
+    const ctx = {
+      storage: {
+        sql: sqlShim(),
+        getAlarm: async () => alarmAt,
+        setAlarm: async (at: number) => void (alarmAt = at),
+      },
+    } as unknown as DurableObjectState;
+    const d = new GateLogBuffer(ctx, env);
+    await d.recordDropped({
+      event_key: "ev:demo",
+      notion_event_id: "8f3c2e1a-0000-4000-8000-aaaaaaaaaaaa",
+      event_type: "comment.created",
+      gate: "echo_filter",
+      reason: "own_echo",
+    });
+    const { dropped } = await d.listDropped({ limit: 10 });
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toEqual({
+      event_key: "ev:demo",
+      notion_event_id: "8f3c2e1a-0000-4000-8000-aaaaaaaaaaaa",
+      event_type: "comment.created",
+      gate: "echo_filter",
+      reason: "own_echo",
+      ts: dropped[0]!.ts,
+    });
+    expect(dropped[0]!.ts).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
 });
 
 describe("Worker side (fail-open RPC)", () => {

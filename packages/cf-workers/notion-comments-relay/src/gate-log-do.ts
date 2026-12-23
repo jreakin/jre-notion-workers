@@ -2,7 +2,12 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env.js";
 import { GateLogBufferCore, type GateLogStore } from "./gate-log-core.js";
 import { readGateLogDailyWriteCap, type GateLogRow } from "./gate-log-ring.js";
-import { SqlDroppedEventsStore, type DroppedEventRow } from "./dropped-events-store.js";
+import {
+  SqlDroppedEventsStore,
+  type DroppedEventListItem,
+  type DroppedEventRow,
+  type ListDroppedEventsQuery,
+} from "./dropped-events-store.js";
 import type { RecordDroppedInput } from "./record-dropped-event.js";
 
 const ROW_COUNT_KEY = "row_count";
@@ -97,6 +102,10 @@ export class GateLogBuffer extends DurableObject<Env> {
     };
     this.dropped.record(row, at);
     return { stored: true };
+  }
+
+  async listDropped(query: ListDroppedEventsQuery = {}): Promise<{ dropped: DroppedEventListItem[] }> {
+    return { dropped: this.dropped.list(query) };
   }
 
   async alarm(): Promise<void> {
