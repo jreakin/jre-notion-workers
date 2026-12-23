@@ -65,6 +65,10 @@ export type ClefShadowLogEntry = {
   item_event_count?: number;
   /** Opaque per-webhook-event key; joins clef_wake_shadow rows with cos_prefilter rows. */
   event_key?: string;
+  /** BCH-11: ingress routine slug. */
+  routine?: string;
+  /** BCH-11: duplicate of `event` for gate contract grading. */
+  event_type?: string | null;
   /** Rule said wake, dedupe would drop it: one saved wake. Sum per unique item_id for grading. */
   saved_wake?: boolean;
   /** rule_skip rows: true when Clef actually scored this skip (false = cap / error / mode off / excluded). */

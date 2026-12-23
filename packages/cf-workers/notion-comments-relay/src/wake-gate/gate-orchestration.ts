@@ -34,6 +34,13 @@ import {
 } from "./launch-scope-task.js";
 import { trackedParentName, trackedParentNameMap } from "./tracked-parent-names.js";
 import { kvTtl } from "../kv-ttl.js";
+import {
+  CONTENT_UPDATED_GATE_NAME,
+  CONTENT_UPDATED_RULE_VERSION,
+  decideContentUpdatedShadowGate,
+  isContentUpdatedCandidate,
+} from "./content-updated-shadow-gate.js";
+import { ingressGateContractFields } from "./gate-contract-fields.js";
 import { enqueueGateLogRow } from "../gate-log-ring.js";
 
 const RECENT_PAGE_KEY_PREFIX = "wake_gate_recent_page:";
@@ -282,6 +289,7 @@ function pageEventNeedsNotionFetch(
   );
   const fleetPage =
     notionType === "page.properties_updated" ||
+    notionType === "page.content_updated" ||
     notionType === "page.created" ||
     notionType === "page.added" ||
     notionType === "page_created";
@@ -484,10 +492,24 @@ async function markDuplicateIfNeeded(env: Env, ctx: GateEventContext): Promise<v
   }
 }
 
-export async function appendShadowLog(env: Env, decision: WakeGateDecision): Promise<void> {
+export async function appendShadowLog(
+  env: Env,
+  decision: WakeGateDecision,
+  ctx?: GateEventContext,
+): Promise<void> {
   const sanitized = sanitizeDecision(decision);
-  console.log(JSON.stringify({ event: "wake_gate_shadow", ...sanitized }));
-  await enqueueGateLogRow(env, { stream: "wake_gate_shadow", ...sanitized });
+  const contract = ctx ? ingressGateContractFields(ctx) : ingressGateContractFields({ notionType: null });
+  const row = {
+    stream: "wake_gate_shadow" as const,
+    ...contract,
+    event_key: ctx?.eventKey,
+    event_type: contract.event_type,
+    ...(decision.gate_name === CONTENT_UPDATED_GATE_NAME ? { rule_version: CONTENT_UPDATED_RULE_VERSION } : {}),
+    ...(typeof decision.inputs?.override === "string" ? { override: decision.inputs.override } : {}),
+    ...sanitized,
+  };
+  console.log(JSON.stringify({ event: "wake_gate_shadow", ...row }));
+  await enqueueGateLogRow(env, row);
 }
 
 function shadowRunnerErrorDecision(err: unknown): WakeGateDecision {
@@ -541,6 +563,7 @@ async function runGateDecisions(
 
   const fleetPage =
     notionType === "page.properties_updated" ||
+    notionType === "page.content_updated" ||
     notionType === "page.created" ||
     notionType === "page.added" ||
     notionType === "page_created";

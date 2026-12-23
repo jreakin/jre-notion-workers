@@ -30,6 +30,7 @@ import { explicitPropertyRuleActive, isJohn } from "./gate-context-safety.js";
 import type { GateEventContext } from "./gate-event-types.js";
 import { idInNotionIdSet } from "./notion-ids.js";
 import { enqueueGateLogRow } from "../gate-log-ring.js";
+import { ingressGateContractFields } from "./gate-contract-fields.js";
 import {
   COS_LANE_PREFIX_NAMES,
   GROKBOT_FLEET_COMMENTS_BOT_ID,
@@ -273,7 +274,9 @@ export async function logCosPrefilter(
   verdict: CosPrefilterVerdict,
 ): Promise<void> {
   const row = {
+    ...ingressGateContractFields(ctx),
     stream: COS_PREFILTER_STREAM,
+    event_type: ctx.notionType,
     ts: new Date().toISOString(),
     event: ctx.notionType,
     event_key: ctx.eventKey ?? "unknown",

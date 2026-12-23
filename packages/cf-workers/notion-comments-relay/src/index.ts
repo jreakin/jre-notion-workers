@@ -6,7 +6,8 @@
  */
 
 import type { Env } from "./env.js";
-import { buildGateContext } from "./wake-gate/gate-orchestration.js";
+import { buildGateContext, opaqueEventKey } from "./wake-gate/gate-orchestration.js";
+import { recordDroppedEvent } from "./record-dropped-event.js";
 import {
   GATE_LOG_DROP_REASON,
   gateLogBlocksForward,
@@ -643,6 +644,11 @@ export default {
         };
         await recordForward(env, dropped);
         console.log(JSON.stringify(dropped));
+        await recordDroppedEvent(env, {
+          event_key: opaqueEventKey(parsed, rawBody),
+          gate: "page_lifecycle",
+          reason: notionType ?? "page_lifecycle",
+        });
         return new Response("ok", { status: 200 });
       }
 
@@ -655,11 +661,13 @@ export default {
 
       let cosDrop: string | null = null;
       let liveClef: ClefGateResult | null = null;
+      let forwardGateCtx: ReturnType<typeof buildGateContext> | null = null;
       // One Notion page GET per page per request, shared by the prefilter and the shadow gates.
       const fetchScope = crypto.randomUUID();
       if (parseOk) {
         try {
           const gateCtx = buildGateContext(parsed, notionType, rawBody, env);
+          forwardGateCtx = gateCtx;
           gateCtx.fetchScope = fetchScope;
           if (gateLogBlocksForward(true, gateCtx, env)) {
             const dropped = {
@@ -671,6 +679,11 @@ export default {
             };
             await recordForward(env, dropped);
             console.log(JSON.stringify(dropped));
+            await recordDroppedEvent(env, {
+              event_key: gateCtx.eventKey ?? opaqueEventKey(parsed, rawBody),
+              gate: "gate_log",
+              reason: GATE_LOG_DROP_REASON,
+            });
             return new Response("ok", { status: 200 });
           }
           // Deterministic echo + untracked-property filter (LOCK-69, LIVE): before the CoS pre-filter,
@@ -696,6 +709,11 @@ export default {
             } catch {
               // fail-open
             }
+            await recordDroppedEvent(env, {
+              event_key: gateCtx.eventKey ?? opaqueEventKey(parsed, rawBody),
+              gate: "echo_filter",
+              reason: echoVerdict.reason,
+            });
             return new Response("ok", { status: 200 });
           }
           // CoS pre-filter, after the gate-log drop (so dropped gate_log events are not counted) and
@@ -763,12 +781,25 @@ export default {
         };
         await recordForward(env, dropped);
         console.log(JSON.stringify(dropped));
+        await recordDroppedEvent(env, {
+          event_key: forwardGateCtx?.eventKey ?? opaqueEventKey(parsed, rawBody),
+          gate: "cos_prefilter",
+          reason: cosDrop,
+        });
         return new Response("ok", { status: 200 });
       }
 
       if (isLiveSkipVerdict(liveClef)) {
         // Clef page.created skip is LIVE: the shadow rows are logged; only the CoS wake is skipped.
         await logClefLiveSkip(env, liveClef);
+        await recordDroppedEvent(env, {
+          event_key:
+            liveClef.entry.event_key ??
+            forwardGateCtx?.eventKey ??
+            opaqueEventKey(parsed, rawBody),
+          gate: "clef_live_skip",
+          reason: liveClef.liveSkipKind ?? "page_created",
+        });
         return new Response("ok", { status: 200 });
       }
 

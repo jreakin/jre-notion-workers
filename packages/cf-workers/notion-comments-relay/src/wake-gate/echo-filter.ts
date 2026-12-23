@@ -27,6 +27,7 @@
 import type { Env } from "../env.js";
 import { enqueueGateLogRow } from "../gate-log-ring.js";
 import { opaqueLogItemId } from "./clef-wake-gate.js";
+import { ingressGateContractFields } from "./gate-contract-fields.js";
 import {
   AUTHOR_ECHO_EVENT_TYPES,
   COMMENT_EVENT_TYPES,
@@ -320,6 +321,8 @@ export function echoFilterRuleSkipRow(
   const isComment = ctx.isCommentEvent;
   const itemId = (isComment ? ctx.commentId : ctx.pageId) ?? ctx.pageId ?? "unknown";
   return {
+    ...ingressGateContractFields(ctx),
+    event_type: ctx.notionType,
     stream: "clef_wake_shadow",
     ts: new Date().toISOString(),
     gate: "clef_wake",
@@ -359,6 +362,8 @@ export function echoFilterPassRow(
   bodyFetch?: CommentFetchOutcome,
 ): { stream: typeof ECHO_FILTER_STREAM } & Record<string, unknown> {
   return {
+    ...ingressGateContractFields(ctx),
+    event_type: ctx.notionType,
     stream: ECHO_FILTER_STREAM,
     ts: new Date().toISOString(),
     gate: ECHO_FILTER_STREAM,
