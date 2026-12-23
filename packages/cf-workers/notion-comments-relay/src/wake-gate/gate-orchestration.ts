@@ -571,8 +571,13 @@ async function runGateDecisions(
     decisions.push(decideAdoptedChangeGate(ctx));
   }
 
+  if (isContentUpdatedCandidate(notionType)) {
+    const contentDecision = decideContentUpdatedShadowGate(ctx, parsed, env, decisions);
+    decisions.push(contentDecision);
+  }
+
   for (const decision of decisions) {
-    await appendShadowLog(env, decision);
+    await appendShadowLog(env, decision, ctx);
     if (
       decision.gate_name === adoptedChangeGateName &&
       decision.decision === "would_wake" &&
@@ -613,7 +618,7 @@ export async function runHarnessRuleShadowGates(
     }
     return (await runGateDecisions(env, ctx, notionType, parsed, parseOk)).clef;
   } catch (err) {
-    await appendShadowLog(env, shadowRunnerErrorDecision(err));
+    await appendShadowLog(env, shadowRunnerErrorDecision(err), undefined);
     return null;
   }
 }

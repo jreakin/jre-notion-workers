@@ -89,6 +89,8 @@ export class GateLogBuffer extends DurableObject<Env> {
     const at = Date.now();
     const row: DroppedEventRow = {
       event_key: input.event_key,
+      notion_event_id: input.notion_event_id,
+      event_type: input.event_type,
       ts: new Date(at).toISOString(),
       gate: input.gate,
       reason: input.reason,

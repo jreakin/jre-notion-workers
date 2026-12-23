@@ -6,8 +6,8 @@
  */
 
 import type { Env } from "./env.js";
-import { buildGateContext, opaqueEventKey } from "./wake-gate/gate-orchestration.js";
-import { recordDroppedEvent } from "./record-dropped-event.js";
+import { buildGateContext } from "./wake-gate/gate-orchestration.js";
+import { buildRecordDroppedInput, recordDroppedEvent } from "./record-dropped-event.js";
 import {
   GATE_LOG_DROP_REASON,
   gateLogBlocksForward,
@@ -644,11 +644,16 @@ export default {
         };
         await recordForward(env, dropped);
         console.log(JSON.stringify(dropped));
-        await recordDroppedEvent(env, {
-          event_key: opaqueEventKey(parsed, rawBody),
+        const pageLifecycleDropped = buildRecordDroppedInput({
+          parsed,
+          rawBody,
+          notionType,
           gate: "page_lifecycle",
           reason: notionType ?? "page_lifecycle",
         });
+        if (pageLifecycleDropped) {
+          await recordDroppedEvent(env, pageLifecycleDropped);
+        }
         return new Response("ok", { status: 200 });
       }
 
@@ -679,11 +684,17 @@ export default {
             };
             await recordForward(env, dropped);
             console.log(JSON.stringify(dropped));
-            await recordDroppedEvent(env, {
-              event_key: gateCtx.eventKey ?? opaqueEventKey(parsed, rawBody),
+            const gateLogDropped = buildRecordDroppedInput({
+              parsed,
+              rawBody,
+              notionType,
+              eventKey: gateCtx.eventKey,
               gate: "gate_log",
               reason: GATE_LOG_DROP_REASON,
             });
+            if (gateLogDropped) {
+              await recordDroppedEvent(env, gateLogDropped);
+            }
             return new Response("ok", { status: 200 });
           }
           // Deterministic echo + untracked-property filter (LOCK-69, LIVE): before the CoS pre-filter,
@@ -709,11 +720,17 @@ export default {
             } catch {
               // fail-open
             }
-            await recordDroppedEvent(env, {
-              event_key: gateCtx.eventKey ?? opaqueEventKey(parsed, rawBody),
+            const echoDropped = buildRecordDroppedInput({
+              parsed,
+              rawBody,
+              notionType,
+              eventKey: gateCtx.eventKey,
               gate: "echo_filter",
               reason: echoVerdict.reason,
             });
+            if (echoDropped) {
+              await recordDroppedEvent(env, echoDropped);
+            }
             return new Response("ok", { status: 200 });
           }
           // CoS pre-filter, after the gate-log drop (so dropped gate_log events are not counted) and
@@ -781,25 +798,34 @@ export default {
         };
         await recordForward(env, dropped);
         console.log(JSON.stringify(dropped));
-        await recordDroppedEvent(env, {
-          event_key: forwardGateCtx?.eventKey ?? opaqueEventKey(parsed, rawBody),
+        const cosDropped = buildRecordDroppedInput({
+          parsed,
+          rawBody,
+          notionType,
+          eventKey: forwardGateCtx?.eventKey,
           gate: "cos_prefilter",
           reason: cosDrop,
         });
+        if (cosDropped) {
+          await recordDroppedEvent(env, cosDropped);
+        }
         return new Response("ok", { status: 200 });
       }
 
       if (isLiveSkipVerdict(liveClef)) {
         // Clef page.created skip is LIVE: the shadow rows are logged; only the CoS wake is skipped.
         await logClefLiveSkip(env, liveClef);
-        await recordDroppedEvent(env, {
-          event_key:
-            liveClef.entry.event_key ??
-            forwardGateCtx?.eventKey ??
-            opaqueEventKey(parsed, rawBody),
+        const clefDropped = buildRecordDroppedInput({
+          parsed,
+          rawBody,
+          notionType,
+          eventKey: liveClef.entry.event_key ?? forwardGateCtx?.eventKey,
           gate: "clef_live_skip",
           reason: liveClef.liveSkipKind ?? "page_created",
         });
+        if (clefDropped) {
+          await recordDroppedEvent(env, clefDropped);
+        }
         return new Response("ok", { status: 200 });
       }
 
