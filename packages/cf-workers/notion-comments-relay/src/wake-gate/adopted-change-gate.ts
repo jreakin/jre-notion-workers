@@ -38,6 +38,7 @@ function isFleetLocksPageEvent(ctx: GateEventContext): boolean {
   const t = ctx.notionType || "";
   return (
     t === "page.properties_updated" ||
+    t === "page.content_updated" ||
     t === "page.created" ||
     t === "page.added" ||
     t === "page_created"

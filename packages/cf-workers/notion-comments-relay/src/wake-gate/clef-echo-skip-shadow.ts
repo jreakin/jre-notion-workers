@@ -16,6 +16,7 @@ import { tryConsumeClefCall } from "./clef-daily-cap.js";
 import { runRuleSkipClefShadow, type RuleSkipShadowDeps } from "./clef-rule-skip-shadow.js";
 import { appendClefShadowLog } from "./clef-wake-gate.js";
 import { ECHO_FILTER_STREAM, type EchoFilterVerdict } from "./echo-filter.js";
+import { ingressGateContractFields } from "./gate-contract-fields.js";
 import type { ClefShadowLogEntry, GateEventContext } from "./gate-event-types.js";
 
 export const ECHO_SKIP_SAMPLE_PERCENT_DEFAULT = 5;
@@ -55,11 +56,14 @@ export async function runEchoSkipClefShadow(
 ): Promise<void> {
   try {
     const itemId = (ctx.isCommentEvent ? ctx.commentId : ctx.pageId) ?? ctx.pageId ?? "unknown";
+    const contract = ingressGateContractFields(ctx);
     const base: ClefShadowLogEntry = {
       ts: new Date().toISOString(),
       gate: "clef_wake",
       item_id: itemId,
       source: ECHO_FILTER_STREAM,
+      routine: contract.routine,
+      event_type: contract.event_type,
       event: ctx.notionType,
       event_key: ctx.eventKey ?? "unknown",
       rule_decision: "would_skip",

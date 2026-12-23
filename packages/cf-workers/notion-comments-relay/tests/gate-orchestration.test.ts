@@ -1,10 +1,21 @@
 import { describe, expect, test, mock, beforeEach, afterEach } from "bun:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runHarnessRuleShadowGates } from "../src/wake-gate/gate-orchestration.js";
+import { GATE_LOG_DROP_REASON } from "../src/wake-gate/gate-log-filter.js";
 import type { Env } from "../src/env.js";
 
+const here = dirname(fileURLToPath(import.meta.url));
 const FLEET_DS = "6e0a45b3-eb3f-448f-b215-49e002bfeff3";
 const OTHER_DS = "11111111-2222-3333-4444-555555555555";
+const GATE_DS = "af0ab5b0-2d9d-42bb-9621-526198146e46";
 const PAGE_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const JOHN = "user-john-001";
+
+function loadFleetFixture(name: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(here, "../fixtures/fleet", name), "utf8")) as Record<string, unknown>;
+}
 
 describe("gate-orchestration enrich", () => {
   let logs: string[] = [];
@@ -140,5 +151,54 @@ describe("gate-orchestration enrich", () => {
       true,
     );
     expect(kvPuts.some((k) => k.startsWith("wake_gate_recent_page:"))).toBe(true);
+  });
+
+  test("page.content_updated adopted change yields adopted_change and adopted-at dedupe KV", async () => {
+    const adoptedPage = loadFleetFixture("fleet-locks.adopted-full.json");
+    globalThis.fetch = mock(async () => Response.json(adoptedPage)) as unknown as typeof fetch;
+
+    const env = mockEnv({ JOHN_NOTION_USER_IDS: JOHN });
+    kvPuts = [];
+    await runHarnessRuleShadowGates(
+      env,
+      {
+        type: "page.content_updated",
+        entity: { id: PAGE_ID, type: "page" },
+        authors: [{ id: JOHN, type: "person" }],
+        data: {
+          parent: { data_source_id: FLEET_DS },
+          updated_properties: ["yDiF"],
+        },
+      },
+      "page.content_updated",
+      "{}",
+      true,
+    );
+
+    const rows = logs.map((l) => JSON.parse(l));
+    const fleetDecision = rows.find((o) => o.gate_name === "fleet_locks_adopted_change");
+    expect(fleetDecision?.decision).toBe("would_wake");
+    expect(fleetDecision?.reason).toBe("adopted_change");
+    expect(kvPuts.some((k) => k.startsWith("wake_gate_adopted_at:"))).toBe(true);
+  });
+
+  test("gate log drop console row includes routine and event_type", async () => {
+    const env = mockEnv({ GATE_LOG_DATA_SOURCE_IDS: GATE_DS });
+    await runHarnessRuleShadowGates(
+      env,
+      {
+        type: "page.properties_updated",
+        entity: { id: PAGE_ID, type: "page" },
+        data: { parent: { data_source_id: GATE_DS } },
+      },
+      "page.properties_updated",
+      "{}",
+      true,
+    );
+    const dropLine = logs
+      .map((l) => JSON.parse(l))
+      .find((o) => o.stream === "clef_wake_shadow" && o.reason === GATE_LOG_DROP_REASON);
+    expect(dropLine?.routine).toBe("chief-of-staff");
+    expect(dropLine?.event_type).toBe("page.properties_updated");
   });
 });

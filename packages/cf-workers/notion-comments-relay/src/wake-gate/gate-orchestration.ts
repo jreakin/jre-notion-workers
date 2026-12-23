@@ -529,11 +529,14 @@ async function logGateLogDrop(
   ctx: GateEventContext,
   notionType: string | null,
 ): Promise<void> {
+  const contract = ingressGateContractFields(ctx);
   const entry: ClefShadowLogEntry = {
     ts: new Date().toISOString(),
     gate: "clef_wake",
     item_id: opaqueLogItemId(ctx.pageId ?? "unknown"),
     source: "notion_page",
+    routine: contract.routine,
+    event_type: contract.event_type,
     event: notionType,
     rule_decision: "would_skip",
     clef_decision: "would_skip",

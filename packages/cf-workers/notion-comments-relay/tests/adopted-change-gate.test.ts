@@ -56,6 +56,13 @@ describe("adopted-change-gate", () => {
     expect(d.reason).toBe("adopted_change");
   });
 
+  test("page.content_updated is evaluated as a fleet locks page event", () => {
+    const d = decideAdoptedChangeGate(fleetCtx({ notionType: "page.content_updated" }));
+    expect(d.decision).toBe("would_wake");
+    expect(d.reason).toBe("adopted_change");
+    expect(d.reason).not.toBe("not_page_event");
+  });
+
   test("adopted change skips when author is not John", () => {
     const page = loadFixture("fleet-locks.adopted-full.json");
     const props = page.properties as Record<string, unknown>;
