@@ -2,6 +2,13 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env.js";
 import { GateLogBufferCore, type GateLogStore } from "./gate-log-core.js";
 import { readGateLogDailyWriteCap, type GateLogRow } from "./gate-log-ring.js";
+import {
+  SqlDroppedEventsStore,
+  type DroppedEventListItem,
+  type DroppedEventRow,
+  type ListDroppedEventsQuery,
+} from "./dropped-events-store.js";
+import type { RecordDroppedInput } from "./record-dropped-event.js";
 
 const ROW_COUNT_KEY = "row_count";
 
@@ -65,10 +72,12 @@ export class SqlGateLogStore implements GateLogStore {
 /** Single instance: `env.GATE_LOG_DO.get(env.GATE_LOG_DO.idFromName("gate_log"))`. */
 export class GateLogBuffer extends DurableObject<Env> {
   private core: GateLogBufferCore;
+  private dropped: SqlDroppedEventsStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const storage = ctx.storage;
+    this.dropped = new SqlDroppedEventsStore(storage.sql);
     this.core = new GateLogBufferCore(
       new SqlGateLogStore(storage.sql),
       env.RELAY_KV,
@@ -79,6 +88,24 @@ export class GateLogBuffer extends DurableObject<Env> {
 
   async append(rows: GateLogRow[]): Promise<{ stored: number }> {
     return this.core.append(rows);
+  }
+
+  async recordDropped(input: RecordDroppedInput): Promise<{ stored: boolean }> {
+    const at = Date.now();
+    const row: DroppedEventRow = {
+      event_key: input.event_key,
+      notion_event_id: input.notion_event_id,
+      event_type: input.event_type,
+      ts: new Date(at).toISOString(),
+      gate: input.gate,
+      reason: input.reason,
+    };
+    this.dropped.record(row, at);
+    return { stored: true };
+  }
+
+  async listDropped(query: ListDroppedEventsQuery = {}): Promise<{ dropped: DroppedEventListItem[] }> {
+    return { dropped: this.dropped.list(query) };
   }
 
   async alarm(): Promise<void> {

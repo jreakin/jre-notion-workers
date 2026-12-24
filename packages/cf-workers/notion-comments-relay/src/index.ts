@@ -7,6 +7,7 @@
 
 import type { Env } from "./env.js";
 import { buildGateContext } from "./wake-gate/gate-orchestration.js";
+import { buildRecordDroppedInput, recordDroppedEvent } from "./record-dropped-event.js";
 import {
   GATE_LOG_DROP_REASON,
   gateLogBlocksForward,
@@ -22,6 +23,8 @@ import { echoFilterConfigFromEnv } from "./wake-gate/echo-filter-config.js";
 import { kvTtl } from "./kv-ttl.js";
 import { COALESCE_MAX_ATTEMPTS, coalesceBackingOff, coalesceRetryDelayMs } from "./coalesce-backoff.js";
 import { flushGateLogRing } from "./gate-log-ring.js";
+import { DROPPED_EVENTS_LIST_MAX_LIMIT } from "./dropped-events-store.js";
+import { listDroppedEvents } from "./list-dropped-events.js";
 import { withMeteredKv } from "./kv-write-meter.js";
 import { claimDebugCaptureSlot } from "./debug-capture-throttle.js";
 
@@ -68,6 +71,33 @@ function timingSafeEqual(a: string, b: string): boolean {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
   return diff === 0;
+}
+
+function parseDroppedEventsListQuery(url: URL): {
+  limit?: number;
+  gate?: string;
+  since?: number;
+} {
+  const out: { limit?: number; gate?: string; since?: number } = {};
+  const limitRaw = url.searchParams.get("limit");
+  if (limitRaw != null && limitRaw !== "") {
+    const n = Number.parseInt(limitRaw, 10);
+    if (Number.isFinite(n)) {
+      out.limit = Math.min(DROPPED_EVENTS_LIST_MAX_LIMIT, Math.max(1, n));
+    }
+  }
+  const gate = url.searchParams.get("gate");
+  if (gate && gate.length > 0) {
+    out.gate = gate;
+  }
+  const since = url.searchParams.get("since");
+  if (since && since.length > 0) {
+    const ms = Date.parse(since);
+    if (Number.isFinite(ms)) {
+      out.since = ms;
+    }
+  }
+  return out;
 }
 
 function authorizeSetup(request: Request, env: Env): boolean {
@@ -497,6 +527,21 @@ export default {
         return json({ ok: true, history: raw ? JSON.parse(raw) : [] });
       }
 
+      if (request.method === "GET" && url.pathname === "/setup/dropped-events") {
+        if (!authorizeSetup(request, env)) {
+          return json({ error: "unauthorized" }, 401);
+        }
+        const listed = await listDroppedEvents(env, parseDroppedEventsListQuery(url));
+        if (!listed.ok) {
+          const status =
+            listed.error === "gate_log_do_unavailable" || listed.error === "gate_log_do_timeout"
+              ? 503
+              : 500;
+          return json({ ok: false, error: listed.error }, status);
+        }
+        return json({ ok: true, dropped: listed.dropped });
+      }
+
       if (request.method === "GET" && url.pathname === "/setup/last-unsigned") {
         if (!authorizeSetup(request, env)) {
           return json({ error: "unauthorized" }, 401);
@@ -643,6 +688,16 @@ export default {
         };
         await recordForward(env, dropped);
         console.log(JSON.stringify(dropped));
+        const pageLifecycleDropped = buildRecordDroppedInput({
+          parsed,
+          rawBody,
+          notionType,
+          gate: "page_lifecycle",
+          reason: notionType ?? "page_lifecycle",
+        });
+        if (pageLifecycleDropped) {
+          await recordDroppedEvent(env, pageLifecycleDropped);
+        }
         return new Response("ok", { status: 200 });
       }
 
@@ -655,11 +710,13 @@ export default {
 
       let cosDrop: string | null = null;
       let liveClef: ClefGateResult | null = null;
+      let forwardGateCtx: ReturnType<typeof buildGateContext> | null = null;
       // One Notion page GET per page per request, shared by the prefilter and the shadow gates.
       const fetchScope = crypto.randomUUID();
       if (parseOk) {
         try {
           const gateCtx = buildGateContext(parsed, notionType, rawBody, env);
+          forwardGateCtx = gateCtx;
           gateCtx.fetchScope = fetchScope;
           if (gateLogBlocksForward(true, gateCtx, env)) {
             const dropped = {
@@ -671,6 +728,17 @@ export default {
             };
             await recordForward(env, dropped);
             console.log(JSON.stringify(dropped));
+            const gateLogDropped = buildRecordDroppedInput({
+              parsed,
+              rawBody,
+              notionType,
+              eventKey: gateCtx.eventKey,
+              gate: "gate_log",
+              reason: GATE_LOG_DROP_REASON,
+            });
+            if (gateLogDropped) {
+              await recordDroppedEvent(env, gateLogDropped);
+            }
             return new Response("ok", { status: 200 });
           }
           // Deterministic echo + untracked-property filter (LOCK-69, LIVE): before the CoS pre-filter,
@@ -695,6 +763,17 @@ export default {
               ctx.waitUntil(runEchoSkipClefShadow(env, gateCtx, parsed, echoVerdict));
             } catch {
               // fail-open
+            }
+            const echoDropped = buildRecordDroppedInput({
+              parsed,
+              rawBody,
+              notionType,
+              eventKey: gateCtx.eventKey,
+              gate: "echo_filter",
+              reason: echoVerdict.reason,
+            });
+            if (echoDropped) {
+              await recordDroppedEvent(env, echoDropped);
             }
             return new Response("ok", { status: 200 });
           }
@@ -763,12 +842,34 @@ export default {
         };
         await recordForward(env, dropped);
         console.log(JSON.stringify(dropped));
+        const cosDropped = buildRecordDroppedInput({
+          parsed,
+          rawBody,
+          notionType,
+          eventKey: forwardGateCtx?.eventKey,
+          gate: "cos_prefilter",
+          reason: cosDrop,
+        });
+        if (cosDropped) {
+          await recordDroppedEvent(env, cosDropped);
+        }
         return new Response("ok", { status: 200 });
       }
 
       if (isLiveSkipVerdict(liveClef)) {
         // Clef page.created skip is LIVE: the shadow rows are logged; only the CoS wake is skipped.
         await logClefLiveSkip(env, liveClef);
+        const clefDropped = buildRecordDroppedInput({
+          parsed,
+          rawBody,
+          notionType,
+          eventKey: liveClef.entry.event_key ?? forwardGateCtx?.eventKey,
+          gate: "clef_live_skip",
+          reason: liveClef.liveSkipKind ?? "page_created",
+        });
+        if (clefDropped) {
+          await recordDroppedEvent(env, clefDropped);
+        }
         return new Response("ok", { status: 200 });
       }
 

@@ -247,5 +247,7 @@ describe("echo-filter skip shadow scoring", () => {
     });
     expect(seen.length).toBe(1);
     expect(seen[0]?.echo_reason).toBe("own_echo");
+    expect(seen[0]?.routine).toBe("chief-of-staff");
+    expect(seen[0]?.event_type).toBe("comment.created");
   });
 });

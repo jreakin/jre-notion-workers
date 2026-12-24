@@ -21,6 +21,7 @@ import type {
   WakeGateDecision,
 } from "./gate-event-types.js";
 import { enqueueGateLogRow } from "../gate-log-ring.js";
+import { ingressGateContractFields } from "./gate-contract-fields.js";
 import {
   clefModePermitsEnvLiveSkip,
   kvExplicitlyBlocksClefLiveSkip,
@@ -309,6 +310,8 @@ function baseLogEntry(
     mode: modeLabel,
     actually_ran: "coalesce_enqueued",
     reason,
+    routine: ingressGateContractFields(ctx).routine,
+    event_type: notionType,
     ...(ctx.eventKey ? { event_key: ctx.eventKey } : {}),
   };
 }
