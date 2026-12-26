@@ -4,6 +4,7 @@ import {
   deriveShadowLabel,
   invokeEmailClef,
   isFlashSample,
+  liveActionLabel,
   type ShadowLabel,
   type Sleep,
   CLEF_COMPLETION_BUDGET_MS,
@@ -15,7 +16,15 @@ import { CLEF_CALL_TIMEOUT_MS, CLEF_FULL_MODEL_NAME } from "../../../clef-core/s
 import type { Env } from "./env.js";
 import { computeJoinFlags } from "./join.js";
 import { resolveOverride } from "./overrides.js";
-import { DISPOSITIONS, parseEmailShadowBody, type Disposition, type EmailShadowItem } from "./payload.js";
+import {
+  DISPOSITIONS,
+  MAX_BODY_BYTES,
+  parseEmailCheckBody,
+  parseEmailShadowBody,
+  type Disposition,
+  type EmailCheckItem,
+  type EmailShadowItem,
+} from "./payload.js";
 
 export const GATE = "clef_email";
 export const GATE_VERSION = "email-shadow-v1";
@@ -134,15 +143,50 @@ async function bumpExcludedCounter(env: Env): Promise<void> {
   }
 }
 
-function applyTriage(entry: EmailShadowLogEntry, item: EmailShadowItem): void {
+function applyTriage(entry: EmailShadowLogEntry, item: EmailCheckItem): void {
   entry.run_id = item.run_id;
   entry.mailbox = item.mailbox;
   entry.msg_id_hash = item.msg_id_hash;
   entry.thread_id_hash = item.thread_id_hash;
-  entry.triage_disposition = item.triage.disposition;
-  entry.triage_lane = item.triage.lane;
-  entry.triage_labels = item.triage.labels_applied;
-  entry.triage_escalated = item.triage.escalated;
+  if (item.triage) {
+    entry.triage_disposition = item.triage.disposition;
+    entry.triage_lane = item.triage.lane;
+    entry.triage_labels = item.triage.labels_applied;
+    entry.triage_escalated = item.triage.escalated;
+  }
+}
+
+/** Live `/clef/email-check` decision: skip only in live + would_skip + no override/exclusion/error. */
+export function emailCheckDecision(
+  modeLabel: string,
+  shadowLabel: ShadowLabel | null,
+  override: string | null,
+  duplicate = false,
+): "skip" | "no_skip" {
+  if (duplicate) return "no_skip";
+  const label = liveActionLabel(shadowLabel ?? "escalate");
+  if (modeLabel === "live" && label === "would_skip" && override === null) return "skip";
+  return "no_skip";
+}
+
+export function emailCheckResponseBody(
+  entry: EmailShadowLogEntry | null,
+  modeLabel: string,
+  opts: { logged: boolean; duplicate?: boolean; reason?: string; override?: string | null } = { logged: true },
+): Record<string, unknown> {
+  const override = opts.override !== undefined ? opts.override : (entry?.override ?? null);
+  const shadowLabel = entry?.shadow_label ?? null;
+  const label = liveActionLabel(shadowLabel ?? "escalate");
+  const body: Record<string, unknown> = {
+    logged: opts.logged,
+    mode: modeLabel,
+    decision: emailCheckDecision(modeLabel, shadowLabel, override, opts.duplicate === true),
+    label,
+    override,
+  };
+  if (opts.duplicate) body.duplicate = true;
+  if (opts.reason) body.reason = opts.reason;
+  return body;
 }
 
 function finishFlags(entry: EmailShadowLogEntry): void {
@@ -262,7 +306,7 @@ export type CompletionDeps = {
 
 export async function completeEmailShadow(
   env: Env,
-  item: EmailShadowItem,
+  item: EmailCheckItem,
   entry: EmailShadowLogEntry,
   mode: ClefModeLike,
   deps: CompletionDeps = {},
@@ -289,7 +333,7 @@ export async function processEmailShadow(
 
 async function completeInner(
   env: Env,
-  item: EmailShadowItem,
+  item: EmailCheckItem,
   entry: EmailShadowLogEntry,
   mode: ClefModeLike,
   deps: CompletionDeps,
@@ -412,6 +456,72 @@ function rejectOutcome(reason: string, hash: string | null = null): OutcomeResul
   e.error_reason = reason;
   emitLog(e);
   return { status: reason === "outcome_too_large" ? 413 : 400, entry: e };
+}
+
+export type EmailCheckHttpResult = { status: number; body: Record<string, unknown> };
+
+async function existingDecisionFinished(env: Env, msgIdHash: string): Promise<boolean> {
+  const existing = await env.CLEF_KV.get(`${RING_PREFIX}${msgIdHash}`);
+  if (existing === null) return false;
+  try {
+    const row = JSON.parse(existing) as Partial<EmailShadowLogEntry>;
+    return row.error_reason !== PENDING_REASON;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Synchronous `POST /clef/email-check`: optional triage, immediate Clef verdict (no 202 pending).
+ */
+export async function handleEmailCheck(
+  env: Env,
+  rawBody: string,
+  deps: CompletionDeps = {},
+): Promise<EmailCheckHttpResult> {
+  if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
+    emitFailure("rejected", "payload_too_large", null);
+    return { status: 413, body: { logged: false, reason: "payload_too_large" } };
+  }
+  const parsed = parseEmailCheckBody(rawBody);
+  if (!parsed.ok) {
+    if (parsed.excluded) {
+      await bumpExcludedCounter(env);
+      const mode = await resolveClefModeFromKv(env.CLEF_KV, env.CLEF_DEFAULT_MODE, GATE);
+      return {
+        status: 200,
+        body: emailCheckResponseBody(null, mode.modeLabel, {
+          logged: false,
+          reason: "excluded",
+          override: "grokbot_inbox",
+        }),
+      };
+    }
+    const e = blankEntry("rejected", "n/a");
+    e.msg_id_hash = parsed.msg_id_hash ?? null;
+    e.error_reason = parsed.reason;
+    emitLog(e);
+    return { status: 400, body: { logged: false, reason: parsed.reason } };
+  }
+  const item = parsed.item;
+  const mode = await resolveClefModeFromKv(env.CLEF_KV, env.CLEF_DEFAULT_MODE, GATE);
+  if (await existingDecisionFinished(env, item.msg_id_hash)) {
+    return {
+      status: 200,
+      body: emailCheckResponseBody(null, mode.modeLabel, { logged: false, duplicate: true }),
+    };
+  }
+  const boxOverride = resolveOverride(item);
+  if (!mode.allowClefCall && !boxOverride) {
+    return {
+      status: 200,
+      body: emailCheckResponseBody(null, "off", { logged: false, reason: "gate_off" }),
+    };
+  }
+  const entry = blankEntry("decision", mode.modeLabel);
+  applyTriage(entry, item);
+  const finished = await completeEmailShadow(env, item, entry, mode, deps);
+  return { status: 200, body: emailCheckResponseBody(finished, finished.mode, { logged: true }) };
 }
 
 /** POST /clef/email-shadow/outcome {msg_id_hash, disposition, escalated?, source?}. Last write wins. */

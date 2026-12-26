@@ -33,4 +33,4 @@ head_sampling_rate = 1
 # Secret (name only — set with `wrangler secret put`, never committed):
 # CLEF_EMAIL_SHADOW_TOKEN
 #
-# Kill switch (KV, binding CLEF_KV): clef:mode:global = off | shadow ; clef:mode:clef_email = off | shadow
+# Kill switch (KV, binding CLEF_KV): clef:mode:global = off | shadow ; clef:mode:clef_email = off | shadow | live

@@ -1,7 +1,14 @@
 import { bearerOk } from "./auth.js";
 export { ClefEmailBatcher } from "./batcher-do.js";
 import type { Env } from "./env.js";
-import { type Admission, admitEmailShadow, completeEmailShadow, emitFailure, handleOutcome } from "./shadow.js";
+import {
+  type Admission,
+  admitEmailShadow,
+  completeEmailShadow,
+  emitFailure,
+  handleEmailCheck,
+  handleOutcome,
+} from "./shadow.js";
 
 const READ_CAP_BYTES = 16_384;
 
@@ -43,7 +50,13 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url);
     const route =
-      pathname === "/clef/email-shadow" ? "decision" : pathname === "/clef/email-shadow/outcome" ? "outcome" : null;
+      pathname === "/clef/email-check"
+        ? "check"
+        : pathname === "/clef/email-shadow"
+          ? "decision"
+          : pathname === "/clef/email-shadow/outcome"
+            ? "outcome"
+            : null;
     if (!route) return new Response("not found", { status: 404 });
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     if (!(await bearerOk(request.headers.get("authorization"), env.CLEF_EMAIL_SHADOW_TOKEN))) {
@@ -60,6 +73,10 @@ export default {
       return reply(400, { logged: false, reason: "unreadable_body" });
     }
     try {
+      if (route === "check") {
+        const r = await handleEmailCheck(env, body);
+        return reply(r.status, r.body);
+      }
       if (route === "outcome") {
         const r = await handleOutcome(env, body);
         if (r.status === 202) {

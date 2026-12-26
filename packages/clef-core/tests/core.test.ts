@@ -43,6 +43,12 @@ describe("clef-core", () => {
     const gateOff = await resolveClefModeFromKv(memKv({ "clef:mode:g": "off" }), undefined, "g");
     expect(gateOff.reason).toBe("clef_mode_off");
   });
+  test("mode: live honored only for clef_email", async () => {
+    const emailLive = await resolveClefModeFromKv(memKv({ "clef:mode:clef_email": "live" }), undefined, "clef_email");
+    expect(emailLive).toEqual({ allowClefCall: true, modeLabel: "live", reason: null });
+    const wakeLive = await resolveClefModeFromKv(memKv({ "clef:mode:clef_wake": "live" }), undefined, "clef_wake");
+    expect(wakeLive).toEqual({ allowClefCall: true, modeLabel: "shadow", reason: "clef_live_not_enabled" });
+  });
   test("choice/score readers", () => {
     const a = { c: { type: "choice", choice: "x" }, s: { type: "score", score: 2.5 } };
     expect(readChoice(a, "c", ["x", "y"] as const)).toBe("x");

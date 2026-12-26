@@ -14,7 +14,7 @@ import {
   CLEF_CALL_TIMEOUT_MS,
   type AiRunBinding,
 } from "../../../clef-core/src/index.js";
-import { LANES, type EmailShadowItem, type Lane } from "./payload.js";
+import { LANES, type EmailCheckItem, type Lane } from "./payload.js";
 
 export const EMAIL_QUESTIONS = {
   q_person: { type: "noul", instructions: "Is a real person writing to John personally and expecting a reply?" },
@@ -113,7 +113,7 @@ export function isFlashSample(msgIdHash: string): boolean {
 }
 
 /** Compact state for Clef. Contains masked subject/snippet — transient, never logged. */
-export function buildEmailState(item: EmailShadowItem): string {
+export function buildEmailState(item: EmailCheckItem): string {
   const meta = [
     `mailbox: ${item.mailbox}`,
     `from_domain: ${item.from_domain ?? "unknown"}`,
