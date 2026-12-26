@@ -25,6 +25,9 @@ export type Lane = (typeof LANES)[number];
 const FROM_KINDS = ["known_person", "known_lane", "service", "unknown"] as const;
 const CATEGORIES = ["primary", "updates", "promotions", "forums", "social"] as const;
 
+/** Shadow payload v1 with optional triage for pre-check `POST /clef/email-check`. */
+export type EmailCheckItem = Omit<EmailShadowItem, "triage"> & { triage?: EmailShadowItem["triage"] };
+
 export type EmailShadowItem = {
   mailbox: "personal" | "work";
   msg_id_hash: string;
@@ -54,6 +57,10 @@ export type EmailShadowItem = {
 
 export type ParseResult =
   | { ok: true; item: EmailShadowItem }
+  | { ok: false; reason: string; excluded?: boolean; msg_id_hash?: string };
+
+export type EmailCheckParseResult =
+  | { ok: true; item: EmailCheckItem }
   | { ok: false; reason: string; excluded?: boolean; msg_id_hash?: string };
 
 const HASH_RE = /^[a-f0-9]{16,128}$/;
@@ -115,7 +122,7 @@ export function isExcludedGrokbot(_rawBody: string, body: Record<string, unknown
   return EXCLUDED_ADDRESS_RE.test(JSON.stringify(structured));
 }
 
-export function parseEmailShadowBody(rawBody: string): ParseResult {
+function parseEmailBodyCore(rawBody: string, triageRequired: boolean): EmailCheckParseResult {
   if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
     return { ok: false, reason: "payload_too_large" };
   }
@@ -137,7 +144,10 @@ export function parseEmailShadowBody(rawBody: string): ParseResult {
   if (!msgIdHash) return { ok: false, reason: "invalid_msg_id_hash" };
   const t = rec(b.triage);
   const disposition = t ? oneOf(t.disposition, DISPOSITIONS) : null;
-  if (!t || !disposition) return { ok: false, reason: "invalid_triage", msg_id_hash: msgIdHash };
+  if (triageRequired && (!t || !disposition)) {
+    return { ok: false, reason: "invalid_triage", msg_id_hash: msgIdHash };
+  }
+  if (t && !disposition) return { ok: false, reason: "invalid_triage", msg_id_hash: msgIdHash };
   if (b.override !== null && b.override !== undefined && !oneOf(b.override, OVERRIDES)) {
     return { ok: false, reason: "invalid_override", msg_id_hash: msgIdHash };
   }
@@ -146,31 +156,42 @@ export function parseEmailShadowBody(rawBody: string): ParseResult {
   }
   const fromDomainRaw = typeof b.from_domain === "string" ? b.from_domain.trim().toLowerCase() : "";
   const cc = typeof b.cc_count === "number" && Number.isInteger(b.cc_count) ? Math.min(Math.max(b.cc_count, 0), 999) : 0;
-  return {
-    ok: true,
-    item: {
-      mailbox,
-      msg_id_hash: msgIdHash,
-      thread_id_hash: hash(b.thread_id_hash),
-      received_at: typeof b.received_at === "string" && ISO_RE.test(b.received_at) ? b.received_at : null,
-      run_id: typeof b.run_id === "string" && RUN_ID_RE.test(b.run_id) ? b.run_id : null,
-      from_domain: DOMAIN_RE.test(fromDomainRaw) ? fromDomainRaw : null,
-      from_kind: oneOf(b.from_kind, FROM_KINDS) ?? "unknown",
-      to_john_direct: bool(b.to_john_direct),
-      cc_count: cc,
-      list_unsubscribe: bool(b.list_unsubscribe),
-      has_attachment: bool(b.has_attachment),
-      gmail_category: oneOf(b.gmail_category, CATEGORIES),
-      existing_labels: labels(b.existing_labels, EXISTING_LABELS_MAX),
-      subject: cleanMaskClip(b.subject, SUBJECT_MAX),
-      snippet: cleanMaskClip(b.snippet, SNIPPET_MAX),
-      override: oneOf(b.override, OVERRIDES),
-      triage: {
-        disposition,
-        lane: oneOf(t.lane, LANES) ?? "none",
-        labels_applied: labels(t.labels_applied, TRIAGE_LABELS_MAX),
-        escalated: bool(t.escalated),
-      },
-    },
+  const item: EmailCheckItem = {
+    mailbox,
+    msg_id_hash: msgIdHash,
+    thread_id_hash: hash(b.thread_id_hash),
+    received_at: typeof b.received_at === "string" && ISO_RE.test(b.received_at) ? b.received_at : null,
+    run_id: typeof b.run_id === "string" && RUN_ID_RE.test(b.run_id) ? b.run_id : null,
+    from_domain: DOMAIN_RE.test(fromDomainRaw) ? fromDomainRaw : null,
+    from_kind: oneOf(b.from_kind, FROM_KINDS) ?? "unknown",
+    to_john_direct: bool(b.to_john_direct),
+    cc_count: cc,
+    list_unsubscribe: bool(b.list_unsubscribe),
+    has_attachment: bool(b.has_attachment),
+    gmail_category: oneOf(b.gmail_category, CATEGORIES),
+    existing_labels: labels(b.existing_labels, EXISTING_LABELS_MAX),
+    subject: cleanMaskClip(b.subject, SUBJECT_MAX),
+    snippet: cleanMaskClip(b.snippet, SNIPPET_MAX),
+    override: oneOf(b.override, OVERRIDES),
   };
+  if (t && disposition) {
+    item.triage = {
+      disposition,
+      lane: oneOf(t.lane, LANES) ?? "none",
+      labels_applied: labels(t.labels_applied, TRIAGE_LABELS_MAX),
+      escalated: bool(t.escalated),
+    };
+  }
+  return { ok: true, item };
+}
+
+export function parseEmailCheckBody(rawBody: string): EmailCheckParseResult {
+  return parseEmailBodyCore(rawBody, false);
+}
+
+export function parseEmailShadowBody(rawBody: string): ParseResult {
+  const parsed = parseEmailBodyCore(rawBody, true);
+  if (!parsed.ok) return parsed;
+  if (!parsed.item.triage) return { ok: false, reason: "invalid_triage", msg_id_hash: parsed.item.msg_id_hash };
+  return { ok: true, item: parsed.item as EmailShadowItem };
 }

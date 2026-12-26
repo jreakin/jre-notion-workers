@@ -1,10 +1,16 @@
 # clef-gate
 
-Shadow-only Clef email classifier (Clef Phase 2). Inbox Triage posts one PII-minimized item per processed
-email; the Worker scores it with Workers AI Clef and logs a JSON line to stream `clef_email_shadow`.
-No mailbox access, no labels written, nothing returned to the caller beyond a status + `{"logged":…}`.
+Clef email classifier (Clef Phase 2): **shadow** paths log to Gate Log and return pending/duplicate status;
+**live** for gate `clef_email` only (KV `clef:mode:clef_email = live`) runs synchronous scoring via
+`POST /clef/email-check` and returns `decision` + `label` (other gates stay shadow even when KV says live).
+No mailbox access; live does not write Gmail labels — Inbox Triage applies disposition from the response.
 
 ## Routes (bearer `CLEF_EMAIL_SHADOW_TOKEN`; missing/unset secret ⇒ 401)
+- `POST /clef/email-check` — payload v1; **`triage` optional** (shadow post still requires triage). Synchronous Clef
+  path when mode is live and gate is `clef_email`. Returns `200` with `decision` (`skip` | `no_skip`), `label`
+  (`would_skip` | `escalate` | …), `mode`, `duplicate`, etc.; grokbot excluded → `200` no row; gate off → logged off.
+  KV row `clef_email_shadow_log:<msg_id_hash>` same as shadow. Invariant: `decision:"skip"` only when `mode:"live"`,
+  `label:"would_skip"`, and no override.
 - `POST /clef/email-shadow` — payload v1 (see spec). Status contract (authorized):
   - `202 {"logged":true,"verdict":"pending"}` — parsed, validated, and the row (triage truth, `error_reason:"clef_pending"`) is **already in KV**. Admit and the Clef call are one promise registered with `ctx.waitUntil` before anything is awaited (the handler awaits only the admission), so a client disconnect mid-write does not by itself stop the registered work. `waitUntil` is bounded (about 30 s after the response): if admission or the Clef call outlasts that window, the row stays `clef_pending` until a same-`msg_id_hash` re-post re-admits it. The Clef call rewrites only the decision row.
   - `202 {"logged":true,"duplicate":true}` — a finished (non-pending) decision row already exists for this `msg_id_hash`: no rewrite, no Clef call. A still-pending row is re-admitted (recovers a dead background step). KV reads can be ~60 s stale across PoPs, so a near-simultaneous duplicate may still re-run Clef once. **A duplicate sent while the first copy is still `clef_pending` also re-runs Clef** (by design, so a dead background step can recover): two completions then race last-write-wins on the decision row, the flash sample may differ, and Clef budget can be spent twice. Only the decision row is rewritten; outcomes are unaffected.
@@ -93,7 +99,8 @@ No mailbox access, no labels written, nothing returned to the caller beyond a st
   takes a second unit from the same cap, so the effective full-call budget is about 91% of the cap.
 - Request bodies are stream-read with a 16 KB cap (works without content-length); parsed bodies over 8 KB are dropped.
 - Rejected rows and outcomes without a prior decision log `mode:"n/a"`.
-- Kill switch: KV `clef:mode:global` or `clef:mode:clef_email` = `off`. Default mode shadow; `live` is not honored.
+- Kill switch: KV `clef:mode:global` or `clef:mode:clef_email` = `off`. Default mode shadow. `live` is honored only
+  for `clef_email` (see `packages/clef-core` `LIVE_ENABLED_GATES`); use `/clef/email-check` in live, shadow routes unchanged.
 
 ## Deploy checklist (only after merge and John OKs)
 1. **Required before any email traffic:** in the dashboard, disable log collection on AI Gateway `clef-shadow-gate`

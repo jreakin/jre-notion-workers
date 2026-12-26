@@ -32,9 +32,12 @@ export type ClefModeResolution = {
   reason: string | null;
 };
 
+/** Gates that may run in live mode when KV `clef:mode:<gate>` is `live`. All others stay shadow. */
+const LIVE_ENABLED_GATES = new Set<string>(["clef_email"]);
+
 /**
  * Kill switch: `clef:mode:global` off wins; then `clef:mode:<gate>`; then global; then env default.
- * `live` is never honored yet (shadow only).
+ * `live` is honored only for gates in `LIVE_ENABLED_GATES` (currently `clef_email` only).
  */
 export async function resolveClefModeFromKv(
   kv: KvLike,
@@ -89,6 +92,9 @@ export async function resolveClefModeFromKv(
     return { allowClefCall: false, modeLabel: "off", reason: "clef_mode_off" };
   }
   if (chosen === "live") {
+    if (LIVE_ENABLED_GATES.has(gate)) {
+      return { allowClefCall: true, modeLabel: "live", reason: null };
+    }
     return { allowClefCall: true, modeLabel: "shadow", reason: "clef_live_not_enabled" };
   }
   return { allowClefCall: true, modeLabel: "shadow", reason: null };

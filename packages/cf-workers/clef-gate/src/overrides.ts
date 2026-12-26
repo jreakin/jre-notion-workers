@@ -1,4 +1,4 @@
-import type { EmailShadowItem, Override } from "./payload.js";
+import type { EmailCheckItem, Override } from "./payload.js";
 
 /** Domains whose senders are always known people/lanes (never Clef). Subdomains match. */
 const KNOWN_PERSON_DOMAINS = ["rove.com", "karlrove.com", "quorumreport.com"];
@@ -14,7 +14,7 @@ function domainIn(domain: string | null, list: string[]): boolean {
  * Never-Clef override: box-supplied override wins; else derive from metadata.
  * Overrides are logged with clef_called:false and shadow_label "escalate".
  */
-export function resolveOverride(item: EmailShadowItem): Override | null {
+export function resolveOverride(item: EmailCheckItem): Override | null {
   if (item.override) return item.override;
   if (item.from_kind === "known_person" || item.from_kind === "known_lane") return "known_person";
   if (domainIn(item.from_domain, KNOWN_PERSON_DOMAINS)) return "known_person";
